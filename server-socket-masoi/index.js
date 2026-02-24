@@ -1,3 +1,4 @@
+require("dotenv").config();
 const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
@@ -200,6 +201,99 @@ function initRoleState(roleName) {
   }
 }
 
+// ──────── WIN CONDITION CHECK ────────
+function checkWinCondition(room) {
+  if (room.status !== "playing") return null;
+
+  const alive = room.players.filter((p) => p.isAlive && !p.isGameMaster && p.role);
+  if (alive.length === 0) return { winner: "draw", text: "Không còn ai sống sót! Hoà." };
+
+  const allWolves = [...WOLF_ROLE_NAMES, "Người sói trắng"];
+  const wolfAlive = alive.filter((p) => allWolves.includes(p.role.name));
+  const nonWolfAlive = alive.filter((p) => !allWolves.includes(p.role.name));
+
+  // Solo: Cặp đôi khác phe (1 sói + 1 dân trong couple) — thắng khi chỉ còn 2 người này
+  if (room.coupleUuids && room.coupleUuids.length === 2) {
+    const c1 = alive.find((p) => p.uuid === room.coupleUuids[0]);
+    const c2 = alive.find((p) => p.uuid === room.coupleUuids[1]);
+    if (c1 && c2) {
+      const c1Wolf = allWolves.includes(c1.role.name);
+      const c2Wolf = allWolves.includes(c2.role.name);
+      const isCrossFaction = (c1Wolf && !c2Wolf) || (!c1Wolf && c2Wolf);
+      if (isCrossFaction && alive.length === 2) {
+        return {
+          winner: "couple",
+          text: `💘 Cặp đôi khác phe ${c1.name} & ${c2.name} chiến thắng! Tình yêu vượt qua tất cả!`,
+        };
+      }
+    }
+  }
+
+  // Solo: Người sói trắng — thắng khi là người sống sót duy nhất
+  const whitewolf = alive.find((p) => p.role.name === "Người sói trắng");
+  if (whitewolf && alive.length === 1) {
+    return {
+      winner: "Người sói trắng",
+      text: `⚔️ ${whitewolf.name} (Người sói trắng) là kẻ sống sót cuối cùng!`,
+    };
+  }
+
+  // Solo: Kẻ thổi sáo — thắng khi tất cả người sống (trừ bản thân) đều bị thôi miên
+  const piper = alive.find((p) => p.role.name === "Kẻ thổi sáo");
+  if (piper) {
+    const rs = room.roleStates[piper.uuid] || {};
+    const enchanted = rs.enchantedPlayers || [];
+    const others = alive.filter((p) => p.uuid !== piper.uuid);
+    if (others.length > 0 && others.every((p) => enchanted.includes(p.uuid))) {
+      return {
+        winner: "Kẻ thổi sáo",
+        text: `🎵 ${piper.name} (Kẻ thổi sáo) đã thôi miên tất cả! Chiến thắng!`,
+      };
+    }
+  }
+
+  // Sói thắng: số sói >= số dân (không tính solo riêng vì sói trắng đi với sói)
+  if (wolfAlive.length > 0 && wolfAlive.length >= nonWolfAlive.length) {
+    return {
+      winner: "wolf",
+      text: `🐺 Phe Sói chiến thắng! (${wolfAlive.length} sói ≥ ${nonWolfAlive.length} dân)`,
+    };
+  }
+
+  // Dân thắng: hết sói
+  if (wolfAlive.length === 0) {
+    return {
+      winner: "village",
+      text: `🏠 Phe Dân chiến thắng! Tất cả Sói đã bị tiêu diệt!`,
+    };
+  }
+
+  return null;
+}
+
+function endGameAuto(room, roomCode, result) {
+  room.status = "finished";
+  addSystemMessage(room, `🏆 ${result.text}`);
+
+  room.players.forEach((player) => {
+    if (player.socketId) {
+      io.to(player.socketId).emit("game-ended", {
+        winner: result.winner,
+        winText: result.text,
+        players: room.players.map((p) => ({
+          uuid: p.uuid,
+          name: p.name,
+          role: p.role,
+          isAlive: p.isAlive,
+          isGameMaster: p.isGameMaster,
+        })),
+      });
+    }
+  });
+
+  broadcastRoomState(roomCode, true);
+}
+
 function sanitizeRoom(room) {
   return {
     id: room.id,
@@ -268,7 +362,24 @@ function sanitizeRoomForGM(room) {
   };
 }
 
-function broadcastRoomState(roomCode) {
+const broadcastTimers = new Map();
+function broadcastRoomState(roomCode, immediate) {
+  if (immediate) {
+    if (broadcastTimers.has(roomCode)) {
+      clearTimeout(broadcastTimers.get(roomCode));
+      broadcastTimers.delete(roomCode);
+    }
+    _doBroadcast(roomCode);
+    return;
+  }
+  if (broadcastTimers.has(roomCode)) return;
+  broadcastTimers.set(roomCode, setTimeout(() => {
+    broadcastTimers.delete(roomCode);
+    _doBroadcast(roomCode);
+  }, 50));
+}
+
+function _doBroadcast(roomCode) {
   const room = rooms.get(roomCode);
   if (!room) return;
 
@@ -286,14 +397,22 @@ function broadcastRoomState(roomCode) {
         myNightAction: room.nightActions[p.uuid] || null,
         coupleUuids: room.coupleUuids && room.coupleUuids.includes(p.uuid) ? room.coupleUuids : null,
       };
-      // Phù thủy: show who was bitten (wolf target still in pendingDeaths = not saved)
+      // Phù thủy: show who was bitten ONLY when it's the Witch's step
       if (p.role && p.role.name === "Phù thủy" && room.currentPhase === "night") {
-        const wolfTarget = room.wolfKillTarget;
-        const isStillBitten = wolfTarget && room.pendingDeaths.includes(wolfTarget);
-        const bittenPlayer = isStillBitten ? room.players.find((pl) => pl.uuid === wolfTarget) : null;
-        playerState.wolfBiteVictim = bittenPlayer
-          ? { uuid: bittenPlayer.uuid, name: bittenPlayer.name }
-          : null;
+        const steps = room.nightPhaseOrder || [];
+        const stepIdx = room.currentNightStep ?? 0;
+        const currentStep = steps[stepIdx];
+        const isWitchStep = currentStep && currentStep.id === "witch";
+        if (isWitchStep) {
+          const wolfTarget = room.wolfKillTarget;
+          const isStillBitten = wolfTarget && room.pendingDeaths.includes(wolfTarget);
+          const bittenPlayer = isStillBitten ? room.players.find((pl) => pl.uuid === wolfTarget) : null;
+          playerState.wolfBiteVictim = bittenPlayer
+            ? { uuid: bittenPlayer.uuid, name: bittenPlayer.name }
+            : null;
+        } else {
+          playerState.wolfBiteVictim = null;
+        }
       }
       // Send active step role names so frontend knows when it's this player's turn
       if (room.currentPhase === "night") {
@@ -540,6 +659,13 @@ io.on("connection", (socket) => {
     room.pendingRevives = [];
     room.nightActions = {};
     room.coupleUuids = null;
+    room.wolfKillTarget = null;
+    room.votingActive = false;
+    room.votes = {};
+    room.cannotVote = [];
+    room.pendingHangAction = null;
+    room.nightPhaseOrder = generateNightPhaseOrder(room);
+    room.currentNightStep = 0;
 
     addSystemMessage(room, "Trò chơi bắt đầu! Đêm đầu tiên buông xuống...");
 
@@ -549,7 +675,7 @@ io.on("connection", (socket) => {
       }
     });
 
-    broadcastRoomState(roomCode);
+    broadcastRoomState(roomCode, true);
     callback({ success: true });
   });
 
@@ -875,12 +1001,18 @@ io.on("connection", (socket) => {
   });
 
   socket.on("cancel-night-action", (data, callback) => {
-    const { roomCode, playerUuid } = data;
+    const { roomCode, playerUuid, requesterUuid } = data;
     const room = rooms.get(roomCode);
     if (!room || room.currentPhase !== "night") return callback?.({ success: false });
 
+    // Only GM can cancel a player's action (prevent Seer re-checking etc.)
+    const requester = room.players.find((p) => p.uuid === (requesterUuid || playerUuid));
+    if (!requester || !requester.isGameMaster) {
+      return callback?.({ success: false, error: "Chỉ Quản trò mới có thể huỷ hành động." });
+    }
+
     delete room.nightActions[playerUuid];
-    addGMOnlySystemMessage(room, `↩️ ${room.players.find((p) => p.uuid === playerUuid)?.name || "?"} đã huỷ hành động.`);
+    addGMOnlySystemMessage(room, `↩️ QT huỷ hành động của ${room.players.find((p) => p.uuid === playerUuid)?.name || "?"}.`);
     notifyGMState(room);
     broadcastRoomState(roomCode);
     callback?.({ success: true });
@@ -894,7 +1026,7 @@ io.on("connection", (socket) => {
     if (!req || !req.isGameMaster) return;
     const maxStep = (room.nightPhaseOrder || []).length - 1;
     room.currentNightStep = Math.max(0, Math.min(step, maxStep));
-    notifyGMState(room);
+    broadcastRoomState(roomCode, true);
   });
 
   // ──────── CHAT ────────
@@ -1054,9 +1186,16 @@ io.on("connection", (socket) => {
       if (revived.length > 0) {
         addSystemMessage(room, `${revived.join(", ")} đã được hồi sinh!`);
       }
+
+      // Auto win-condition check after Night → Day
+      const winResult = checkWinCondition(room);
+      if (winResult) {
+        endGameAuto(room, roomCode, winResult);
+        return;
+      }
     }
 
-    broadcastRoomState(roomCode);
+    broadcastRoomState(roomCode, true);
   });
 
   // ──────── VOTING & HANGING ────────
@@ -1275,6 +1414,10 @@ io.on("connection", (socket) => {
       }
     }
 
+    // Auto win-condition check after hanging
+    const winResult = checkWinCondition(room);
+    if (winResult) { endGameAuto(room, roomCode, winResult); return; }
+
     broadcastRoomState(roomCode);
   });
 
@@ -1317,6 +1460,11 @@ io.on("connection", (socket) => {
     }
 
     room.pendingHangAction = null;
+
+    // Auto win-condition check after follow-up kill
+    const winResult = checkWinCondition(room);
+    if (winResult) { endGameAuto(room, roomCode, winResult); return; }
+
     broadcastRoomState(roomCode);
   });
 
@@ -1328,6 +1476,10 @@ io.on("connection", (socket) => {
     const actorName = room.pendingHangAction.name;
     addSystemMessage(room, `${actorName} quyết định không hành động.`);
     room.pendingHangAction = null;
+
+    const winResult = checkWinCondition(room);
+    if (winResult) { endGameAuto(room, roomCode, winResult); return; }
+
     broadcastRoomState(roomCode);
   });
 
@@ -1402,6 +1554,9 @@ io.on("connection", (socket) => {
           }
         }
       }
+
+      const winResult = checkWinCondition(room);
+      if (winResult) { endGameAuto(room, roomCode, winResult); return; }
 
       broadcastRoomState(roomCode);
     }
@@ -1590,7 +1745,7 @@ io.on("connection", (socket) => {
   });
 });
 
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3333;
 server.listen(PORT, () => {
   console.log(`Ma Sói server đang chạy trên port ${PORT}`);
 });

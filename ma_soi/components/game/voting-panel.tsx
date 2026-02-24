@@ -48,7 +48,7 @@ interface VotingPanelProps {
   onSkipHangFollowUp: () => void;
 }
 
-export default function VotingPanel({
+function VotingPanelInner({
   isGameMaster,
   players,
   currentUuid,
@@ -327,3 +327,6 @@ export default function VotingPanel({
     );
   }
 }
+
+const VotingPanel = React.memo(VotingPanelInner);
+export default VotingPanel;

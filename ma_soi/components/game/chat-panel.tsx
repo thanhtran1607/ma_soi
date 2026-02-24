@@ -35,7 +35,7 @@ interface ChatPanelProps {
   myRoleName?: string;
 }
 
-function MessageList({
+const MessageList = React.memo(function MessageList({
   messages,
   currentUuid,
 }: {
@@ -43,10 +43,14 @@ function MessageList({
   currentUuid: string;
 }) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number>(0);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    });
+  }, [messages.length]);
 
   if (messages.length === 0) {
     return (
@@ -123,9 +127,9 @@ function MessageList({
       </div>
     </ScrollArea>
   );
-}
+});
 
-export default function ChatPanel({
+function ChatPanelInner({
   messages,
   onSendPublicMessage,
   onSendPrivateMessage,
@@ -480,3 +484,6 @@ export default function ChatPanel({
     </div>
   );
 }
+
+const ChatPanel = React.memo(ChatPanelInner);
+export default ChatPanel;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, use } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, use } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -110,6 +110,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const [copied, setCopied] = useState(false);
   const [gameEnded, setGameEnded] = useState<{
     winner: string;
+    winText?: string;
     players: (Player & { role: RoleDefinition | null })[];
   } | null>(null);
 
@@ -124,6 +125,23 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   const isGM = me?.isGameMaster || false;
   const isAlive = me?.isAlive ?? true;
   const hasGM = !!room?.gameMasterUuid;
+
+  const playersKey = useMemo(() =>
+    room?.players.map((p) => `${p.uuid}:${p.isAlive}:${p.isGameMaster}:${p.role?.name}`).join(",") ?? "",
+    [room?.players]
+  );
+
+  const chatPlayersMemo: ChatPlayerInfo[] = useMemo(() =>
+    room?.players.map((p) => ({
+      uuid: p.uuid,
+      name: p.name,
+      isAlive: p.isAlive,
+      isGameMaster: p.isGameMaster,
+      role: p.role || null,
+    })) ?? [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [playersKey]
+  );
 
   const joinRoom = useCallback(
     (s: Socket, uuid: string, name: string) => {
@@ -176,7 +194,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
       setMyRole(role);
       setShowRole(true);
     });
-    s.on("game-ended", (data: { winner: string; players: (Player & { role: RoleDefinition | null })[] }) => {
+    s.on("game-ended", (data: { winner: string; winText?: string; players: (Player & { role: RoleDefinition | null })[] }) => {
       setGameEnded(data);
     });
     s.on("killed-tonight", () => {
@@ -244,114 +262,119 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSetGM = (targetUuid: string) => {
-    socket?.emit("set-game-master", { roomCode, targetUuid, requesterUuid: myUuid });
-  };
+  const socketRef = useRef<Socket | null>(null);
+  socketRef.current = socket;
+  const myUuidRef = useRef(myUuid);
+  myUuidRef.current = myUuid;
 
-  const handleKick = (targetUuid: string) => {
-    socket?.emit("kick-player", { roomCode, targetUuid, requesterUuid: myUuid });
-  };
+  const handleSetGM = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("set-game-master", { roomCode, targetUuid, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleStartGame = () => {
-    socket?.emit(
+  const handleKick = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("kick-player", { roomCode, targetUuid, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
+
+  const handleStartGame = useCallback(() => {
+    socketRef.current?.emit(
       "start-game",
-      { roomCode, requesterUuid: myUuid },
+      { roomCode, requesterUuid: myUuidRef.current },
       (res: { success: boolean; error?: string }) => {
         if (!res.success) alert(res.error || "Không thể bắt đầu trò chơi");
       }
     );
-  };
+  }, [roomCode]);
 
-  const handleSendPublicMessage = (text: string) => {
-    socket?.emit("send-message", { roomCode, text, senderUuid: myUuid });
-  };
+  const handleSendPublicMessage = useCallback((text: string) => {
+    socketRef.current?.emit("send-message", { roomCode, text, senderUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleSendPrivateMessage = (text: string, targetPlayerUuid: string) => {
-    socket?.emit("send-private-message", {
+  const handleSendPrivateMessage = useCallback((text: string, targetPlayerUuid: string) => {
+    socketRef.current?.emit("send-private-message", {
       roomCode,
       text,
-      senderUuid: myUuid,
+      senderUuid: myUuidRef.current,
       targetPlayerUuid,
     });
-  };
+  }, [roomCode]);
 
-  const handleTogglePhase = () => {
-    socket?.emit("toggle-phase", { roomCode, requesterUuid: myUuid });
-  };
+  const handleTogglePhase = useCallback(() => {
+    socketRef.current?.emit("toggle-phase", { roomCode, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleKillPlayer = (targetUuid: string) => {
-    socket?.emit("kill-player", { roomCode, targetUuid, requesterUuid: myUuid });
-  };
+  const handleKillPlayer = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("kill-player", { roomCode, targetUuid, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleRevivePlayer = (targetUuid: string) => {
-    socket?.emit("revive-player", { roomCode, targetUuid, requesterUuid: myUuid });
-  };
+  const handleRevivePlayer = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("revive-player", { roomCode, targetUuid, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleEndGame = (winner: string) => {
-    socket?.emit("end-game", { roomCode, requesterUuid: myUuid, winner });
-  };
+  const handleEndGame = useCallback((winner: string) => {
+    socketRef.current?.emit("end-game", { roomCode, requesterUuid: myUuidRef.current, winner });
+  }, [roomCode]);
 
-  const handleResetRoom = () => {
-    socket?.emit(
+  const handleResetRoom = useCallback(() => {
+    socketRef.current?.emit(
       "reset-room",
-      { roomCode, requesterUuid: myUuid },
+      { roomCode, requesterUuid: myUuidRef.current },
       (res: { success: boolean; error?: string }) => {
         if (!res.success) alert(res.error || "Không thể reset phòng");
       }
     );
-  };
+  }, [roomCode]);
 
-  const handleSubmitNightAction = (data: { action: string; targets: string[]; extra?: Record<string, unknown> }) => {
-    socket?.emit("submit-night-action", {
+  const handleSubmitNightAction = useCallback((data: { action: string; targets: string[]; extra?: Record<string, unknown> }) => {
+    socketRef.current?.emit("submit-night-action", {
       roomCode,
-      playerUuid: myUuid,
+      playerUuid: myUuidRef.current,
       ...data,
     }, () => {});
-  };
+  }, [roomCode]);
 
-  const handleCancelNightAction = () => {
-    socket?.emit("cancel-night-action", { roomCode, playerUuid: myUuid }, () => {});
-  };
+  const handleCancelNightAction = useCallback(() => {
+    socketRef.current?.emit("cancel-night-action", { roomCode, playerUuid: myUuidRef.current }, () => {});
+  }, [roomCode]);
 
-  const handleSetNightStep = (step: number) => {
-    socket?.emit("set-night-step", { roomCode, requesterUuid: myUuid, step });
-  };
+  const handleSetNightStep = useCallback((step: number) => {
+    socketRef.current?.emit("set-night-step", { roomCode, requesterUuid: myUuidRef.current, step });
+  }, [roomCode]);
 
-  const handleStartVote = () => {
-    socket?.emit("start-vote", { roomCode, requesterUuid: myUuid });
-  };
+  const handleStartVote = useCallback(() => {
+    socketRef.current?.emit("start-vote", { roomCode, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleCastVote = (targetUuid: string) => {
-    socket?.emit("cast-vote", { roomCode, voterUuid: myUuid, targetUuid });
-  };
+  const handleCastVote = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("cast-vote", { roomCode, voterUuid: myUuidRef.current, targetUuid });
+  }, [roomCode]);
 
-  const handleRetractVote = () => {
-    socket?.emit("retract-vote", { roomCode, voterUuid: myUuid });
-  };
+  const handleRetractVote = useCallback(() => {
+    socketRef.current?.emit("retract-vote", { roomCode, voterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleCancelVote = () => {
-    socket?.emit("cancel-vote", { roomCode, requesterUuid: myUuid });
-  };
+  const handleCancelVote = useCallback(() => {
+    socketRef.current?.emit("cancel-vote", { roomCode, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleEndVote = () => {
-    socket?.emit("end-vote", { roomCode, requesterUuid: myUuid });
-  };
+  const handleEndVote = useCallback(() => {
+    socketRef.current?.emit("end-vote", { roomCode, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleExecuteHang = (targetUuid: string) => {
-    socket?.emit("execute-hang", { roomCode, requesterUuid: myUuid, targetUuid });
-  };
+  const handleExecuteHang = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("execute-hang", { roomCode, requesterUuid: myUuidRef.current, targetUuid });
+  }, [roomCode]);
 
-  const handleHangFollowUp = (targetUuid: string) => {
-    socket?.emit("hang-follow-up", { roomCode, playerUuid: myUuid, targetUuid });
-  };
+  const handleHangFollowUp = useCallback((targetUuid: string) => {
+    socketRef.current?.emit("hang-follow-up", { roomCode, playerUuid: myUuidRef.current, targetUuid });
+  }, [roomCode]);
 
-  const handleSkipHangFollowUp = () => {
-    socket?.emit("skip-hang-follow-up", { roomCode, playerUuid: myUuid });
-  };
+  const handleSkipHangFollowUp = useCallback(() => {
+    socketRef.current?.emit("skip-hang-follow-up", { roomCode, playerUuid: myUuidRef.current });
+  }, [roomCode]);
 
-  const handleUpdateRoles = (configs: RoleConfig[]) => {
-    socket?.emit("update-role-configs", { roomCode, roleConfigs: configs, requesterUuid: myUuid });
-  };
+  const handleUpdateRoles = useCallback((configs: RoleConfig[]) => {
+    socketRef.current?.emit("update-role-configs", { roomCode, roleConfigs: configs, requesterUuid: myUuidRef.current });
+  }, [roomCode]);
 
   // ──────── ENTER NAME ────────
   if (needsName) {
@@ -566,13 +589,6 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
   }
 
   // ──────── GAME PLAYING & FINISHED ────────
-  const chatPlayers: ChatPlayerInfo[] = room.players.map((p) => ({
-    uuid: p.uuid,
-    name: p.name,
-    isAlive: p.isAlive,
-    isGameMaster: p.isGameMaster,
-    role: p.role || null,
-  }));
 
   return (
     <div className="h-screen flex flex-col overflow-hidden">
@@ -608,12 +624,12 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
               Quản trò
             </Badge>
           )}
-          {killedTonight && (
+          {/* {killedTonight && (
             <Badge variant="destructive" className="text-xs animate-pulse">
               <Skull className="h-3 w-3 mr-1" />
               Bạn bị loại đêm nay
             </Badge>
-          )}
+          )} */}
           <Badge variant={room.currentPhase === "night" ? "solo" : "village"} className="text-xs">
             {room.currentPhase === "night" ? "Ban đêm" : "Ban ngày"}
           </Badge>
@@ -812,7 +828,7 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
             isAlive={isAlive}
             isGameMaster={isGM}
             disabled={room.status === "finished"}
-            players={chatPlayers}
+            players={chatPlayersMemo}
             hasGM={hasGM}
             currentPhase={room.currentPhase}
             activeStepRoleNames={room.activeStepRoleNames}
@@ -854,10 +870,16 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
               Trò chơi kết thúc!
             </DialogTitle>
             <DialogDescription className="text-center text-lg font-semibold">
-              {gameEnded?.winner === "village"
-                ? "Phe Dân Làng chiến thắng!"
+              {gameEnded?.winText
+                ? gameEnded.winText
+                : gameEnded?.winner === "village"
+                ? "🏠 Phe Dân Làng chiến thắng!"
                 : gameEnded?.winner === "wolf"
-                ? "Phe Ma Sói chiến thắng!"
+                ? "🐺 Phe Ma Sói chiến thắng!"
+                : gameEnded?.winner === "couple"
+                ? "💘 Cặp đôi khác phe chiến thắng!"
+                : gameEnded?.winner === "draw"
+                ? "Hoà! Không ai chiến thắng."
                 : `${gameEnded?.winner} chiến thắng!`}
             </DialogDescription>
           </DialogHeader>

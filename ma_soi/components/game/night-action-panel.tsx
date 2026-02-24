@@ -260,7 +260,7 @@ function getWolfAbility(): AbilityDef {
   };
 }
 
-export default function NightActionPanel({
+function NightActionPanelInner({
   isGameMaster,
   myRole,
   players,
@@ -804,15 +804,17 @@ export default function NightActionPanel({
                 `${myNightAction?.targetNames.join(", ") || "Đã gửi"}`}
             </span>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 text-[11px] text-red-400 hover:text-red-300"
-            onClick={onCancelAction}
-          >
-            <X className="h-3 w-3 mr-1" />
-            Huỷ
-          </Button>
+          {isGameMaster && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 text-[11px] text-red-400 hover:text-red-300"
+              onClick={onCancelAction}
+            >
+              <X className="h-3 w-3 mr-1" />
+              Huỷ
+            </Button>
+          )}
         </div>
         {renderCoupleStatus()}
       </div>
@@ -944,7 +946,7 @@ export default function NightActionPanel({
         {wolfBiteVictim ? (
           <div className="p-2 rounded-lg bg-red-500/15 border border-red-500/25 text-xs">
             <span className="text-red-300">
-              🐺 Đêm nay <span className="font-semibold">{wolfBiteVictim.name}</span> bị Sói cắn!
+              🐺 Đêm nay có người bị Sói cắn!
             </span>
           </div>
         ) : (
@@ -1044,3 +1046,6 @@ export default function NightActionPanel({
     );
   }
 }
+
+const NightActionPanel = React.memo(NightActionPanelInner);
+export default NightActionPanel;
