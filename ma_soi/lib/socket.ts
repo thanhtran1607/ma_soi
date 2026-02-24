@@ -11,7 +11,6 @@ let socket: Socket | null = null;
 
 export function getSocket(): Socket {
   if (!socket) {
-    console.log("getSocketUrl", getSocketUrl());
     socket = io(getSocketUrl(), {
       autoConnect: false,
       transports: ["websocket", "polling"],
