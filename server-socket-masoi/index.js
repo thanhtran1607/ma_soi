@@ -1746,6 +1746,6 @@ io.on("connection", (socket) => {
 });
 
 const PORT = process.env.PORT || 3333;
-server.listen(PORT, () => {
-  console.log(`Ma Sói server đang chạy trên port ${PORT}`);
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`Ma Sói server đang chạy trên port ${PORT} (0.0.0.0)`);
 });
