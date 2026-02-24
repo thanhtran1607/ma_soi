@@ -1,6 +1,7 @@
 {
   "name": "server-socket-masoi",
   "version": "1.0.0",
+  "author": "Thanh Tran",
   "description": "Ma Sói game server with Socket.IO",
   "main": "index.js",
   "scripts": {
